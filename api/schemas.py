@@ -40,6 +40,9 @@ class AlertDecision(BaseModel):
     enrichment: dict[str, Any]
     risk: float = Field(ge=0, le=100)
     label: str
+    model_risk: float = Field(ge=0, le=100)
+    model_label: str
+    escalation_reason: str | None = None
     probability: float = Field(ge=0, le=1)
     top_features: list[dict[str, Any]]
     model: str

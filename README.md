@@ -64,6 +64,11 @@ Copy-Item .env.example .env
 ```
 
 No API keys are required for development. Missing enrichment keys activate mock enrichment.
+Set `GEOIP_DB_PATH` in `.env` to a local GeoLite2 City, Country, or ASN `.mmdb` file
+to enable GeoIP lookups; an unset or missing file uses mock values. AbuseIPDB confidence
+of 80 or higher, or one or more VirusTotal malicious detections, escalates the alert to
+malicious with risk of at least 70. The response retains the original model values in
+`model_label` and `model_risk`, with the reason in `escalation_reason`.
 Telegram delivery stays simulated unless it is explicitly enabled in `.env`.
 
 ## Run the API

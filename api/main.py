@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from http import HTTPStatus
 from typing import Any
 from uuid import uuid4
 
@@ -47,9 +48,34 @@ async def ingest_alert(alert: Alert) -> AlertDecision:
         ) from exc
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
             detail=f"Alert could not be scored: {exc}",
         ) from exc
+
+    model_label = ml_result["label"]
+    model_risk = ml_result["risk"]
+    label = model_label
+    risk = model_risk
+    escalation_reasons: list[str] = []
+
+    ip_enrichment = enrichment.get("ip", {})
+    abuse_confidence = ip_enrichment.get("abuseipdb", {}).get("abuse_confidence")
+    if isinstance(abuse_confidence, (int, float)) and abuse_confidence >= 80:
+        escalation_reasons.append(
+            f"AbuseIPDB abuse confidence {abuse_confidence} >= 80"
+        )
+
+    hash_enrichment = enrichment.get("file_hash", {})
+    malicious_count = hash_enrichment.get("malicious")
+    if isinstance(malicious_count, (int, float)) and malicious_count >= 1:
+        escalation_reasons.append(
+            f"VirusTotal malicious detections {malicious_count} >= 1"
+        )
+
+    escalation_reason = "; ".join(escalation_reasons) or None
+    if escalation_reason:
+        label = "malicious"
+        risk = max(model_risk, 70)
 
     alert_id = alert.alert_id or str(uuid4())
     received_at = datetime.now(UTC).isoformat()
@@ -57,8 +83,8 @@ async def ingest_alert(alert: Alert) -> AlertDecision:
     playbook_result = await execute_playbooks(
         alert_id=alert_id,
         alert_type=alert.alert_type,
-        label=ml_result["label"],
-        risk=ml_result["risk"],
+        label=label,
+        risk=risk,
         source_ip=source_ip,
         top_features=ml_result["top_features"],
     )
@@ -67,8 +93,11 @@ async def ingest_alert(alert: Alert) -> AlertDecision:
         received_at=received_at,
         alert_type=alert.alert_type,
         enrichment=enrichment,
-        risk=ml_result["risk"],
-        label=ml_result["label"],
+        risk=risk,
+        label=label,
+        model_risk=model_risk,
+        model_label=model_label,
+        escalation_reason=escalation_reason,
         probability=ml_result["probability"],
         top_features=ml_result["top_features"],
         model=ml_result["model"],

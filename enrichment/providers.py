@@ -2,20 +2,73 @@ from __future__ import annotations
 
 import os
 from ipaddress import ip_address
+from pathlib import Path
 from typing import Any
 
+import geoip2.database
+from geoip2.errors import AddressNotFoundError
 import httpx
 
 
 HTTP_TIMEOUT_SECONDS = 5.0
 
 
-def mock_geoip(ip: str) -> dict[str, Any]:
+def _mock_geoip(ip: str) -> dict[str, Any]:
     try:
         ip_address(ip)
     except ValueError:
         return {"source": "mock", "status": "invalid_ip", "country": "Unknown"}
     return {"source": "mock", "country": "Unknown", "city": "Unknown", "asn": "Unknown"}
+
+
+def lookup_geoip(ip: str) -> dict[str, Any]:
+    try:
+        ip_address(ip)
+    except ValueError:
+        return _mock_geoip(ip)
+
+    database_path = os.getenv("GEOIP_DB_PATH", "").strip()
+    if not database_path or not Path(database_path).is_file():
+        return _mock_geoip(ip)
+
+    try:
+        with geoip2.database.Reader(database_path) as reader:
+            database_type = reader.metadata().database_type
+            if "ASN" in database_type:
+                record = reader.asn(ip)
+                return {
+                    "source": "geoip2",
+                    "status": "enriched",
+                    "country": "Unknown",
+                    "city": "Unknown",
+                    "asn": record.autonomous_system_number or "Unknown",
+                }
+            if "City" in database_type:
+                record = reader.city(ip)
+                return {
+                    "source": "geoip2",
+                    "status": "enriched",
+                    "country": record.country.name or record.country.iso_code or "Unknown",
+                    "city": record.city.name or "Unknown",
+                    "asn": "Unknown",
+                }
+
+            record = reader.country(ip)
+            return {
+                "source": "geoip2",
+                "status": "enriched",
+                "country": record.country.name or record.country.iso_code or "Unknown",
+                "city": "Unknown",
+                "asn": "Unknown",
+            }
+    except AddressNotFoundError:
+        return {
+            "source": "geoip2",
+            "status": "not_found",
+            "country": "Unknown",
+            "city": "Unknown",
+            "asn": "Unknown",
+        }
 
 
 async def enrich_ip(ip: str | None) -> dict[str, Any]:
@@ -51,7 +104,7 @@ async def enrich_ip(ip: str | None) -> dict[str, Any]:
     return {
         "ip": ip,
         "abuseipdb": abuse,
-        "geoip": mock_geoip(ip),
+        "geoip": lookup_geoip(ip),
     }
 
 
@@ -64,8 +117,8 @@ async def enrich_hash(file_hash: str | None) -> dict[str, Any]:
         return {
             "status": "mock",
             "source": "mock",
-            "malicious": False,
-            "suspicious": False,
+            "malicious": 0,
+            "suspicious": 0,
         }
 
     try:
